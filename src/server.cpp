@@ -1,10 +1,42 @@
 #include <iostream>
 #include <fstream>
+#include <string>
+#include <cstdint>
+#include <filesystem>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using SocketType = SOCKET;
+#else
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
-#include <string>
-#include <cstdint>
+using SocketType = int;
+#endif
+
+bool initializeSockets() {
+#ifdef _WIN32
+    WSADATA wsaData;
+    return WSAStartup(MAKEWORD(2, 2), &wsaData) == 0;
+#else
+    return true;
+#endif
+}
+
+void cleanupSockets() {
+#ifdef _WIN32
+    WSACleanup();
+#endif
+}
+
+void closeSocket(SocketType socket) {
+#ifdef _WIN32
+    closesocket(socket);
+#else
+    close(socket);
+#endif
+}
 
 uint32_t calculateChecksum(const std::string& fileName) {
     std::ifstream file(fileName, std::ios::binary);
@@ -21,14 +53,14 @@ uint32_t calculateChecksum(const std::string& fileName) {
     }
 
     file.close();
-
     return checksum;
 }
+
 bool verifyChecksum(uint32_t clientChecksum, uint32_t serverChecksum) {
     return clientChecksum == serverChecksum;
 }
 
-bool sendAll(int socket, const char* data, int totalBytes) {
+bool sendAll(SocketType socket, const char* data, int totalBytes) {
     int bytesSent = 0;
 
     while (bytesSent < totalBytes) {
@@ -79,10 +111,20 @@ void decodeFileInfo(
 int main() {
     std::cout << "[SERVER] Program started." << std::endl;
 
-    int serverSocket = socket(AF_INET, SOCK_STREAM, 0);
+    if (!initializeSockets()) {
+        std::cerr << "[SERVER] Socket system initialization failed." << std::endl;
+        return 1;
+    }
 
+    SocketType serverSocket = socket(AF_INET, SOCK_STREAM, 0);
+
+#ifdef _WIN32
+    if (serverSocket == INVALID_SOCKET) {
+#else
     if (serverSocket == -1) {
+#endif
         std::cerr << "[SERVER] Socket creation failed." << std::endl;
+        cleanupSockets();
         return 1;
     }
 
@@ -100,12 +142,14 @@ int main() {
     serverAddress.sin_addr.s_addr = INADDR_ANY;
 
     if (bind(
-        serverSocket,
-        (struct sockaddr*)&serverAddress,
-        sizeof(serverAddress)
-    ) == -1) {
+            serverSocket,
+            reinterpret_cast<sockaddr*>(&serverAddress),
+            sizeof(serverAddress)
+        ) == -1) {
+
         std::cerr << "[SERVER] Bind failed." << std::endl;
-        close(serverSocket);
+        closeSocket(serverSocket);
+        cleanupSockets();
         return 1;
     }
 
@@ -117,17 +161,23 @@ int main() {
 
     if (listen(serverSocket, 5) == -1) {
         std::cerr << "[SERVER] Listen failed." << std::endl;
-        close(serverSocket);
+        closeSocket(serverSocket);
+        cleanupSockets();
         return 1;
     }
 
     std::cout << "[SERVER] Waiting for a client connection..." << std::endl;
 
-    int clientSocket = accept(serverSocket, nullptr, nullptr);
+    SocketType clientSocket = accept(serverSocket, nullptr, nullptr);
 
+#ifdef _WIN32
+    if (clientSocket == INVALID_SOCKET) {
+#else
     if (clientSocket == -1) {
+#endif
         std::cerr << "[SERVER] Client connection failed." << std::endl;
-        close(serverSocket);
+        closeSocket(serverSocket);
+        cleanupSockets();
         return 1;
     }
 
@@ -137,15 +187,21 @@ int main() {
     char infoBuffer[1];
 
     while (true) {
-        int bytesReceived = recv(clientSocket, infoBuffer, 1, 0);
+        int bytesReceived = recv(
+            clientSocket,
+            infoBuffer,
+            1,
+            0
+        );
 
         if (bytesReceived <= 0) {
             std::cerr
                 << "[SERVER] File information could not be received."
                 << std::endl;
 
-            close(clientSocket);
-            close(serverSocket);
+            closeSocket(clientSocket);
+            closeSocket(serverSocket);
+            cleanupSockets();
             return 1;
         }
 
@@ -179,15 +235,22 @@ int main() {
     std::cout << "[SERVER] File size: " << fileSize << " bytes" << std::endl;
     std::cout << "[SERVER] Client checksum: " << clientChecksum << std::endl;
 
-    std::string saveDirectory = "received_files7";
-    std::string savePath = saveDirectory + fileName;
+    std::filesystem::path saveDirectory = "received_files";
+    std::filesystem::create_directories(saveDirectory);
+
+    std::filesystem::path receivedFileName =
+        std::filesystem::path(fileName).filename();
+
+    std::filesystem::path savePath =
+        saveDirectory / receivedFileName;
 
     std::ofstream outputFile(savePath, std::ios::binary);
 
     if (!outputFile.is_open()) {
         std::cerr << "[SERVER] File could not be created." << std::endl;
-        close(clientSocket);
-        close(serverSocket);
+        closeSocket(clientSocket);
+        closeSocket(serverSocket);
+        cleanupSockets();
         return 1;
     }
 
@@ -196,12 +259,14 @@ int main() {
     long long totalBytesReceived = 0;
 
     while (totalBytesReceived < fileSize) {
-        long long remainingBytes = fileSize - totalBytesReceived;
+        long long remainingBytes =
+            fileSize - totalBytesReceived;
 
         int bytesToReceive;
 
         if (remainingBytes < sizeof(buffer)) {
-            bytesToReceive = static_cast<int>(remainingBytes);
+            bytesToReceive =
+                static_cast<int>(remainingBytes);
         } else {
             bytesToReceive = sizeof(buffer);
         }
@@ -217,8 +282,9 @@ int main() {
             std::cerr << "[SERVER] File transfer failed." << std::endl;
 
             outputFile.close();
-            close(clientSocket);
-            close(serverSocket);
+            closeSocket(clientSocket);
+            closeSocket(serverSocket);
+            cleanupSockets();
             return 1;
         }
 
@@ -229,11 +295,14 @@ int main() {
     outputFile.close();
 
     std::cout << "[SERVER] File received successfully." << std::endl;
-    std::cout << "[SERVER] Saved to: " << savePath << std::endl;
+    std::cout << "[SERVER] Saved to: " << savePath.string() << std::endl;
 
-    uint32_t serverChecksum = calculateChecksum(savePath);
+    uint32_t serverChecksum =
+        calculateChecksum(savePath.string());
 
-    std::cout << "[SERVER] Server checksum: " << serverChecksum << std::endl;
+    std::cout << "[SERVER] Server checksum: "
+              << serverChecksum
+              << std::endl;
 
     if (verifyChecksum(clientChecksum, serverChecksum)) {
         std::cout
@@ -245,7 +314,7 @@ int main() {
         sendAll(
             clientSocket,
             result.c_str(),
-            result.size()
+            static_cast<int>(result.size())
         );
     } else {
         std::cout
@@ -257,12 +326,13 @@ int main() {
         sendAll(
             clientSocket,
             result.c_str(),
-            result.size()
+            static_cast<int>(result.size())
         );
     }
 
-    close(clientSocket);
-    close(serverSocket);
+    closeSocket(clientSocket);
+    closeSocket(serverSocket);
+    cleanupSockets();
 
     return 0;
 }

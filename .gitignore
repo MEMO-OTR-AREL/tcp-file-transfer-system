@@ -3,3 +3,5 @@ server
 *.o
 .DS_Store
 received_files/
+client.exe
+server.exe

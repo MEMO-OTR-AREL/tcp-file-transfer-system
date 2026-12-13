@@ -49,3 +49,7 @@ tcp-file-transfer-system/
 ├── test2.txt
 ├── .gitignore
 └── README.md
+
+## Compile and Run
+
+See `HELP.txt` for Windows and macOS compile and run instructions.

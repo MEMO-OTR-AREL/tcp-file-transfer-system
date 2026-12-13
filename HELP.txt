@@ -4,27 +4,40 @@ Compile and Run Instructions
 1. Requirements
 
 - C++17 compatible compiler
-- Windows operating system
-- GCC / G++ compiler
+- Windows or macOS operating system
+- GCC / G++ compiler on Windows
+- Clang++ or G++ compiler on macOS
 - Two terminal windows are recommended
 
-2. Compile the Server
+2. Compile on Windows
 
-Open a terminal in the project folder and run:
+Compile the server:
 
 g++ -std=c++17 src/server.cpp -o server.exe -lws2_32
 
-3. Compile the Client
-
-Run:
+Compile the client:
 
 g++ -std=c++17 src/client.cpp -o client.exe -lws2_32
 
+3. Compile on macOS
+
+Compile the server:
+
+clang++ -std=c++17 src/server.cpp -o server
+
+Compile the client:
+
+clang++ -std=c++17 src/client.cpp -o client
+
 4. Run the Server
 
-Run:
+Windows:
 
 .\server.exe
+
+macOS:
+
+./server
 
 Enter a port number when requested.
 
@@ -36,9 +49,13 @@ The server will start waiting for client connections.
 
 5. Run the Client
 
-Open another terminal in the same project folder and run:
+Windows:
 
 .\client.exe
+
+macOS:
+
+./client
 
 Enter the server IP address.
 
@@ -74,8 +91,10 @@ The server remains active and waits for new client connections after each transf
 
 The system was tested with text files and a JPG image file.
 
-Example test file:
+Example test files:
 
+test.txt
+test2.txt
 sample.jpg
 
 8. Stop the Server

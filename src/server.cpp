@@ -38,6 +38,14 @@ void closeSocket(SocketType socket) {
 #endif
 }
 
+bool isInvalidSocket(SocketType socket) {
+#ifdef _WIN32
+    return socket == INVALID_SOCKET;
+#else
+    return socket == -1;
+#endif
+}
+
 uint32_t calculateChecksum(const std::string& fileName) {
     std::ifstream file(fileName, std::ios::binary);
 
@@ -52,7 +60,6 @@ uint32_t calculateChecksum(const std::string& fileName) {
         checksum += static_cast<unsigned char>(byte);
     }
 
-    file.close();
     return checksum;
 }
 
@@ -108,81 +115,7 @@ void decodeFileInfo(
     );
 }
 
-int main() {
-    std::cout << "[SERVER] Program started." << std::endl;
-
-    if (!initializeSockets()) {
-        std::cerr << "[SERVER] Socket system initialization failed." << std::endl;
-        return 1;
-    }
-
-    SocketType serverSocket = socket(AF_INET, SOCK_STREAM, 0);
-
-#ifdef _WIN32
-    if (serverSocket == INVALID_SOCKET) {
-#else
-    if (serverSocket == -1) {
-#endif
-        std::cerr << "[SERVER] Socket creation failed." << std::endl;
-        cleanupSockets();
-        return 1;
-    }
-
-    std::cout << "[SERVER] Socket created successfully." << std::endl;
-
-    sockaddr_in serverAddress{};
-
-    int serverPort;
-
-    std::cout << "[SERVER] Enter port: ";
-    std::cin >> serverPort;
-
-    serverAddress.sin_family = AF_INET;
-    serverAddress.sin_port = htons(serverPort);
-    serverAddress.sin_addr.s_addr = INADDR_ANY;
-
-    if (bind(
-            serverSocket,
-            reinterpret_cast<sockaddr*>(&serverAddress),
-            sizeof(serverAddress)
-        ) == -1) {
-
-        std::cerr << "[SERVER] Bind failed." << std::endl;
-        closeSocket(serverSocket);
-        cleanupSockets();
-        return 1;
-    }
-
-    std::cout
-        << "[SERVER] Socket bound to port "
-        << serverPort
-        << "."
-        << std::endl;
-
-    if (listen(serverSocket, 5) == -1) {
-        std::cerr << "[SERVER] Listen failed." << std::endl;
-        closeSocket(serverSocket);
-        cleanupSockets();
-        return 1;
-    }
-
-    std::cout << "[SERVER] Waiting for a client connection..." << std::endl;
-
-    SocketType clientSocket = accept(serverSocket, nullptr, nullptr);
-
-#ifdef _WIN32
-    if (clientSocket == INVALID_SOCKET) {
-#else
-    if (clientSocket == -1) {
-#endif
-        std::cerr << "[SERVER] Client connection failed." << std::endl;
-        closeSocket(serverSocket);
-        cleanupSockets();
-        return 1;
-    }
-
-    std::cout << "[SERVER] Client connected successfully." << std::endl;
-
+bool receiveFile(SocketType clientSocket) {
     std::string fileInfo;
     char infoBuffer[1];
 
@@ -198,11 +131,7 @@ int main() {
             std::cerr
                 << "[SERVER] File information could not be received."
                 << std::endl;
-
-            closeSocket(clientSocket);
-            closeSocket(serverSocket);
-            cleanupSockets();
-            return 1;
+            return false;
         }
 
         fileInfo += infoBuffer[0];
@@ -248,10 +177,7 @@ int main() {
 
     if (!outputFile.is_open()) {
         std::cerr << "[SERVER] File could not be created." << std::endl;
-        closeSocket(clientSocket);
-        closeSocket(serverSocket);
-        cleanupSockets();
-        return 1;
+        return false;
     }
 
     const int chunkSize = 1024;
@@ -264,7 +190,7 @@ int main() {
 
         int bytesToReceive;
 
-        if (remainingBytes < sizeof(buffer)) {
+        if (remainingBytes < static_cast<long long>(sizeof(buffer))) {
             bytesToReceive =
                 static_cast<int>(remainingBytes);
         } else {
@@ -280,12 +206,8 @@ int main() {
 
         if (bytesReceived <= 0) {
             std::cerr << "[SERVER] File transfer failed." << std::endl;
-
             outputFile.close();
-            closeSocket(clientSocket);
-            closeSocket(serverSocket);
-            cleanupSockets();
-            return 1;
+            return false;
         }
 
         outputFile.write(buffer, bytesReceived);
@@ -300,9 +222,10 @@ int main() {
     uint32_t serverChecksum =
         calculateChecksum(savePath.string());
 
-    std::cout << "[SERVER] Server checksum: "
-              << serverChecksum
-              << std::endl;
+    std::cout
+        << "[SERVER] Server checksum: "
+        << serverChecksum
+        << std::endl;
 
     if (verifyChecksum(clientChecksum, serverChecksum)) {
         std::cout
@@ -311,26 +234,115 @@ int main() {
 
         std::string result = "SUCCESS";
 
-        sendAll(
-            clientSocket,
-            result.c_str(),
-            static_cast<int>(result.size())
-        );
-    } else {
-        std::cout
-            << "[SERVER] Checksum verification failed."
-            << std::endl;
-
-        std::string result = "CHECKSUM_ERROR";
-
-        sendAll(
+        return sendAll(
             clientSocket,
             result.c_str(),
             static_cast<int>(result.size())
         );
     }
 
-    closeSocket(clientSocket);
+    std::cout
+        << "[SERVER] Checksum verification failed."
+        << std::endl;
+
+    std::string result = "CHECKSUM_ERROR";
+
+    sendAll(
+        clientSocket,
+        result.c_str(),
+        static_cast<int>(result.size())
+    );
+
+    return false;
+}
+
+int main() {
+    std::cout << "[SERVER] Program started." << std::endl;
+
+    if (!initializeSockets()) {
+        std::cerr
+            << "[SERVER] Socket system initialization failed."
+            << std::endl;
+        return 1;
+    }
+
+    SocketType serverSocket =
+        socket(AF_INET, SOCK_STREAM, 0);
+
+    if (isInvalidSocket(serverSocket)) {
+        std::cerr << "[SERVER] Socket creation failed." << std::endl;
+        cleanupSockets();
+        return 1;
+    }
+
+    std::cout
+        << "[SERVER] Socket created successfully."
+        << std::endl;
+
+    int serverPort;
+
+    std::cout << "[SERVER] Enter port: ";
+    std::cin >> serverPort;
+
+    sockaddr_in serverAddress{};
+
+    serverAddress.sin_family = AF_INET;
+    serverAddress.sin_port = htons(serverPort);
+    serverAddress.sin_addr.s_addr = INADDR_ANY;
+
+    if (bind(
+            serverSocket,
+            reinterpret_cast<sockaddr*>(&serverAddress),
+            sizeof(serverAddress)
+        ) == -1) {
+
+        std::cerr << "[SERVER] Bind failed." << std::endl;
+        closeSocket(serverSocket);
+        cleanupSockets();
+        return 1;
+    }
+
+    std::cout
+        << "[SERVER] Socket bound to port "
+        << serverPort
+        << "."
+        << std::endl;
+
+    if (listen(serverSocket, 5) == -1) {
+        std::cerr << "[SERVER] Listen failed." << std::endl;
+        closeSocket(serverSocket);
+        cleanupSockets();
+        return 1;
+    }
+
+    while (true) {
+        std::cout
+            << "[SERVER] Waiting for a client connection..."
+            << std::endl;
+
+        SocketType clientSocket =
+            accept(serverSocket, nullptr, nullptr);
+
+        if (isInvalidSocket(clientSocket)) {
+            std::cerr
+                << "[SERVER] Client connection failed."
+                << std::endl;
+            continue;
+        }
+
+        std::cout
+            << "[SERVER] Client connected successfully."
+            << std::endl;
+
+        receiveFile(clientSocket);
+
+        closeSocket(clientSocket);
+
+        std::cout
+            << "[SERVER] Client disconnected."
+            << std::endl;
+    }
+
     closeSocket(serverSocket);
     cleanupSockets();
 

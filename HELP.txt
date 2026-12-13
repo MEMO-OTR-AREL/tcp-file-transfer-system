@@ -1,0 +1,83 @@
+TCP-Based File Transfer System
+Compile and Run Instructions
+
+1. Requirements
+
+- C++17 compatible compiler
+- Windows operating system
+- GCC / G++ compiler
+- Two terminal windows are recommended
+
+2. Compile the Server
+
+Open a terminal in the project folder and run:
+
+g++ -std=c++17 src/server.cpp -o server.exe -lws2_32
+
+3. Compile the Client
+
+Run:
+
+g++ -std=c++17 src/client.cpp -o client.exe -lws2_32
+
+4. Run the Server
+
+Run:
+
+.\server.exe
+
+Enter a port number when requested.
+
+Example:
+
+8080
+
+The server will start waiting for client connections.
+
+5. Run the Client
+
+Open another terminal in the same project folder and run:
+
+.\client.exe
+
+Enter the server IP address.
+
+For testing on the same computer:
+
+127.0.0.1
+
+Enter the same port number used by the server:
+
+8080
+
+Then enter the name of the file to send.
+
+Example:
+
+sample.jpg
+
+6. File Transfer
+
+The client reads the selected file and calculates its checksum.
+
+The file information and file data are sent to the server using TCP.
+
+The server saves received files inside the received_files folder.
+
+After the transfer, the server calculates the checksum of the received file and compares it with the checksum sent by the client.
+
+If the checksums are equal, the transfer is completed successfully.
+
+The server remains active and waits for new client connections after each transfer.
+
+7. Test Files
+
+The system was tested with text files and a JPG image file.
+
+Example test file:
+
+sample.jpg
+
+8. Stop the Server
+
+Press Ctrl + C in the server terminal to stop the server.
